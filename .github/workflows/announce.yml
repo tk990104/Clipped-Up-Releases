@@ -1,0 +1,16 @@
+name: Notify open copies of Studio
+on:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  notify:
+    if: github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Signal a new stable release
+        run: |
+          curl --fail --silent --show-error --retry 2 --max-time 15 \
+            --header 'Cache: no' --data 'release' \
+            'https://ntfy.sh/clipped-up-studio-tk990104-win-x64' > /dev/null
