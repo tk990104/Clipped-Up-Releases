@@ -24,6 +24,18 @@ internal static class TestDesktop
         studio.WindowState = FormWindowState.Normal;
         studio.Opacity = 0;
         var view = studio.Controls.OfType<WebView2>().Single();
+        studio.FormClosing += (s,e) => Console.WriteLine("Closing. Deferred=" + e.Cancel);
+        studio.FormClosed += (s,e) => Console.WriteLine("Closed");
+        var diagnostics = new Timer { Interval = 2000 };
+        diagnostics.Tick += delegate {
+            foreach (string field in new[] {"url","closing","closed","saving","started","embedded"})
+            {
+                object value = type.GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(studio);
+                Console.Write(field + "=" + value + " ");
+            }
+            Console.WriteLine();
+        };
+        diagnostics.Start();
         var timeout = new Timer { Interval = 90000 };
         timeout.Tick += delegate {
             Console.Error.WriteLine("Desktop test timed out. " + (view.CoreWebView2 == null ?
@@ -48,7 +60,10 @@ internal static class TestDesktop
                     if (ready == "true") break;
                 }
                 Console.WriteLine("PASS: WebView2 loaded " + view.CoreWebView2.DocumentTitle);
+                view.CoreWebView2.WebMessageReceived += (s,e) => Console.WriteLine("Reply: " + e.Source + " " + e.WebMessageAsJson);
                 await view.ExecuteScriptAsync("const title = document.getElementById('projectTitleInput'); title.value = 'Close check'; title.dispatchEvent(new Event('input'));");
+                await Task.Yield();
+                Console.WriteLine("Closing window");
                 studio.Close();
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.Exit(3); }
