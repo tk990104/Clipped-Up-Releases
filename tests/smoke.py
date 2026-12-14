@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import httpx
@@ -31,9 +32,12 @@ def smoke(stage, profile):
                     "testsrc2=s=320x240:r=24:d=1", "-c:v", "libx264", sample], env=env, check=True, timeout=20)
     host = subprocess.Popen([python, "-B", "-X", "utf8", "-u", "host.py"], env=env, cwd=engine,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    deadline = threading.Timer(150, host.kill)
+    deadline.start()
     try:
         url = host.stdout.readline().strip()
         assert url.startswith("http://127.0.0.1:"), url
+        print("PASS: host started", flush=True)
         with httpx.Client(base_url=url, timeout=60, trust_env=False) as client:
             assert "Clipped Up" in client.get("/").raise_for_status().text
             assert "save-before-close" in client.get("/static/js/app.js").raise_for_status().text
@@ -54,6 +58,7 @@ def smoke(stage, profile):
             subprocess.run([engine / "bin/ffprobe.exe", "-v", "error", "-show_entries",
                             "stream=codec_name", output], env=env, check=True, timeout=10)
             assert json.loads((profile / "workspace_state/project.json").read_text())["title"] == edit["title"]
+            print("PASS: project saved, testing shutdown protocol", flush=True)
             host.stdin.write("\ufeffstatus\nstatus\n")
             host.stdin.flush()
             assert host.stdout.readline().strip() == "idle"
@@ -63,6 +68,7 @@ def smoke(stage, profile):
             print((profile / "studio.log").read_text("utf-8")[-2400:])
         raise
     finally:
+        deadline.cancel()
         host.stdin.close()
         host.wait(timeout=15)
     assert host.returncode == 0
