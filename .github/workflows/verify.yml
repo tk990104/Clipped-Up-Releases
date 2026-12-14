@@ -7,7 +7,8 @@ on:
         required: true
         type: string
 permissions:
-  contents: read
+  # GitHub restricts draft visibility to repository collaborators with push access.
+  contents: write
 jobs:
   windows:
     runs-on: windows-2025
@@ -15,7 +16,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Verify signed GitHub assets
@@ -25,8 +26,16 @@ jobs:
         run: |
           if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
           $app = "Clipped-Up-$env:VERSION-win-x64.exe"
-          gh release download "v$env:VERSION" --pattern $app --pattern Clipped-Up-win-x64.manifest
-          if ($LASTEXITCODE) { throw 'Release download failed' }
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases"
+          $release = (Invoke-RestMethod -Headers $headers -Uri "$api`?per_page=100") | Where-Object tag_name -EQ "v$env:VERSION"
+          if (!$release) { throw 'Missing release' }
+          $headers.Accept = 'application/octet-stream'
+          foreach ($name in @($app,'Clipped-Up-win-x64.manifest')) {
+            $item = $release.assets | Where-Object name -EQ $name
+            if (!$item) { throw "Missing $name" }
+            Invoke-WebRequest -Headers $headers -Uri "$api/assets/$($item.id)" -OutFile $name
+          }
           $lines = Get-Content Clipped-Up-win-x64.manifest
           if ($lines.Count -ne 5 -or $lines[0] -ne 'clipped-up-win-x64-v1' -or $lines[1] -ne $env:VERSION) { throw 'Wrong channel or version' }
           $rsa = [Security.Cryptography.RSA]::Create()
