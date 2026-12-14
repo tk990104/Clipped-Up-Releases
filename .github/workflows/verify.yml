@@ -44,7 +44,8 @@ jobs:
           if (!$rsa.VerifyData($payload,[Convert]::FromBase64String($lines[4]),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Bad signature' }
           if ((Get-FileHash $app).Hash -ne $lines[3] -or (Get-Item $app).Length -ne $lines[2]) { throw 'Bad installer hash' }
           Write-Host "Verified SHA-256 $($lines[3])"
-      - name: Install and render a test project
+      - name: Install for the current Windows user
+        timeout-minutes: 4
         shell: pwsh
         run: |
           $app = "$pwd\Clipped-Up-$env:VERSION-win-x64.exe"
@@ -52,9 +53,6 @@ jobs:
           $setup = Start-Process -FilePath $app -ArgumentList '/SP- /VERYSILENT /NORESTART /SUPPRESSMSGBOXES /LOG=setup.log' -WindowStyle Hidden -Wait -PassThru
           if ($setup.ExitCode -or !(Test-Path "$dir\ClippedUp.exe")) { Get-Content setup.log -Tail 30; throw 'Install failed' }
           if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Clipped Up Studio.lnk")) { throw 'Missing Start menu shortcut' }
-          New-Item -ItemType Directory -Force .desktop-build | Out-Null
-          & "$dir\engine\python\python.exe" -B -X utf8 tests\smoke.py $dir
-          if ($LASTEXITCODE) { throw 'Bundled engine test failed' }
       - name: Test the desktop window and final edit on close
         timeout-minutes: 3
         shell: pwsh
@@ -64,6 +62,14 @@ jobs:
           if ($LASTEXITCODE) { throw 'Test compilation failed' }
           & "$dir\TestDesktop.exe" "$env:LOCALAPPDATA\Clipped Up Studio"
           if ($LASTEXITCODE) { throw 'Native smoke test failed' }
+      - name: Import and render in a blank profile
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Clipped Up Studio"
+          New-Item -ItemType Directory -Force .desktop-build | Out-Null
+          & "$dir\engine\python\python.exe" -B -X utf8 -u tests\smoke.py $dir
+          if ($LASTEXITCODE) { throw 'Bundled engine test failed' }
       - name: Verify reinstall and uninstall preserve projects
         shell: pwsh
         run: |
