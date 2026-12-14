@@ -30,7 +30,7 @@ def smoke(stage, profile):
     subprocess.run([engine / "bin/ffmpeg.exe", "-loglevel", "error", "-f", "lavfi", "-i",
                     "testsrc2=s=320x240:r=24:d=1", "-c:v", "libx264", sample], env=env, check=True, timeout=20)
     host = subprocess.Popen([python, "-B", "-X", "utf8", "-u", "host.py"], env=env, cwd=engine,
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         url = host.stdout.readline().strip()
         assert url.startswith("http://127.0.0.1:"), url
@@ -54,8 +54,9 @@ def smoke(stage, profile):
             subprocess.run([engine / "bin/ffprobe.exe", "-v", "error", "-show_entries",
                             "stream=codec_name", output], env=env, check=True, timeout=10)
             assert json.loads((profile / "workspace_state/project.json").read_text())["title"] == edit["title"]
-            host.stdin.write("status\n")
+            host.stdin.write("\ufeffstatus\nstatus\n")
             host.stdin.flush()
+            assert host.stdout.readline().strip() == "idle"
             assert host.stdout.readline().strip() == "idle"
     except Exception:
         if (profile / "studio.log").exists():
