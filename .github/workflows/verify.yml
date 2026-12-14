@@ -1,0 +1,68 @@
+name: Test Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Numeric release version
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed GitHub assets
+        shell: pwsh
+        env:
+          GH_TOKEN: @@{{ github.token }}
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          $app = "Clipped-Up-$env:VERSION-win-x64.exe"
+          gh release download "v$env:VERSION" --pattern $app --pattern Clipped-Up-win-x64.manifest
+          if ($LASTEXITCODE) { throw 'Release download failed' }
+          $lines = Get-Content Clipped-Up-win-x64.manifest
+          if ($lines.Count -ne 5 -or $lines[0] -ne 'clipped-up-win-x64-v1' -or $lines[1] -ne $env:VERSION) { throw 'Wrong channel or version' }
+          $rsa = [Security.Cryptography.RSA]::Create()
+          $rsa.FromXmlString((Get-Content -Raw publisher.xml))
+          $payload = [Text.Encoding]::ASCII.GetBytes(($lines[0..3] -join [char]10) + [char]10)
+          if (!$rsa.VerifyData($payload,[Convert]::FromBase64String($lines[4]),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) { throw 'Bad signature' }
+          if ((Get-FileHash $app).Hash -ne $lines[3] -or (Get-Item $app).Length -ne $lines[2]) { throw 'Bad installer hash' }
+          Write-Host "Verified SHA-256 $($lines[3])"
+      - name: Install and render a test project
+        shell: pwsh
+        run: |
+          $app = "$pwd\Clipped-Up-$env:VERSION-win-x64.exe"
+          $dir = "$env:LOCALAPPDATA\Programs\Clipped Up Studio"
+          $setup = Start-Process -FilePath $app -ArgumentList '/SP- /VERYSILENT /NORESTART /SUPPRESSMSGBOXES /LOG=setup.log' -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode -or !(Test-Path "$dir\ClippedUp.exe")) { Get-Content setup.log -Tail 30; throw 'Install failed' }
+          if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Clipped Up Studio.lnk")) { throw 'Missing Start menu shortcut' }
+          New-Item -ItemType Directory -Force .desktop-build | Out-Null
+          & "$dir\engine\python\python.exe" -B -X utf8 tests\smoke.py $dir
+          if ($LASTEXITCODE) { throw 'Bundled engine test failed' }
+      - name: Test the desktop window and final edit on close
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Clipped Up Studio"
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$dir\Microsoft.Web.WebView2.Core.dll" "/r:$dir\Microsoft.Web.WebView2.WinForms.dll" "/out:$dir\TestDesktop.exe" tests\TestDesktop.cs
+          if ($LASTEXITCODE) { throw 'Test compilation failed' }
+          & "$dir\TestDesktop.exe" "$env:LOCALAPPDATA\Clipped Up Studio"
+          if ($LASTEXITCODE) { throw 'Native smoke test failed' }
+      - name: Verify reinstall and uninstall preserve projects
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Clipped Up Studio"
+          $project = "$env:LOCALAPPDATA\Clipped Up Studio\workspace_state\project.json"
+          $hash = (Get-FileHash $project).Hash
+          foreach ($exe in @("$pwd\Clipped-Up-$env:VERSION-win-x64.exe","$dir\unins000.exe")) {
+            $setup = Start-Process -FilePath $exe -ArgumentList '/SP- /VERYSILENT /NORESTART /SUPPRESSMSGBOXES' -Wait -PassThru -WindowStyle Hidden
+            if ($setup.ExitCode -or (Get-FileHash $project).Hash -ne $hash) { throw 'Project retention failed' }
+          }
+          if (Test-Path "$dir\ClippedUp.exe") { throw 'Uninstall failed' }
