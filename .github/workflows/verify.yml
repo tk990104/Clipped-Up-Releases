@@ -21,7 +21,7 @@ jobs:
       - name: Verify signed GitHub assets
         shell: pwsh
         env:
-          GH_TOKEN: @@{{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
           $app = "Clipped-Up-$env:VERSION-win-x64.exe"
