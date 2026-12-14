@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -26,14 +25,24 @@ internal static class TestDesktop
         studio.Opacity = 0;
         var view = studio.Controls.OfType<WebView2>().Single();
         var timeout = new Timer { Interval = 90000 };
-        timeout.Tick += delegate { Console.Error.WriteLine("Desktop test timed out"); Environment.Exit(2); };
+        timeout.Tick += delegate {
+            Console.Error.WriteLine("Desktop test timed out. " + (view.CoreWebView2 == null ?
+                studio.Controls.OfType<Label>().Single().Text : view.CoreWebView2.DocumentTitle));
+            Environment.Exit(2);
+        };
         timeout.Start();
         studio.Shown += async delegate {
             try
             {
-                for (;;)
+                for (int pass = 0; ; pass++)
                 {
                     await Task.Delay(250);
+                    if (pass % 40 == 0)
+                    {
+                        Console.WriteLine("Window status: " + studio.Controls.OfType<Label>().Single().Text);
+                        if (view.CoreWebView2 != null)
+                            Console.WriteLine(await view.ExecuteScriptAsync("JSON.stringify([document.readyState, document.title, document.querySelector('#toast')?.textContent])"));
+                    }
                     if (view.CoreWebView2 == null) continue;
                     string ready = await view.ExecuteScriptAsync("!!document.querySelector('#layoutsMenu [aria-pressed=true]')");
                     if (ready == "true") break;
